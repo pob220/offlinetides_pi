@@ -1,4 +1,4 @@
-# OfflineTides — Tidal Height Forecast — Alpha candidate 1.0.2
+# OfflineTides — Tidal Height Forecast — 1.0.4
 
 OfflineTides is an offline OpenCPN tidal-height forecasting plugin. It reads
 authenticated `.xtdt` tide profiles, predicts
@@ -8,16 +8,20 @@ interpolated HW/LW events. It is the publication identity of the experimental
 plugin previously developed as X-Tidal; the on-disk plugin package is now
 `offlinetides_pi`, while `.xtdt` remains the stable operational data format.
 
+Version 1.0.4 closes the forecast dialog before OpenCPN unloads the
+plugin. This aligns the desktop version with the local Android build,
+which also removes its touch and Back handlers during shutdown.
+
 Version 1.0.2 establishes the OfflineTides product and package identity,
 migrates user settings without modifying the legacy X-Tidal group, and adds a
 deterministic CircleCI Alpha pipeline with clean Linux builds, exact
 archive/metadata pairing, runtime-only dependency checks, retained evidence,
 and a separate approval-gated publication workflow.
 
-The Alpha plugin binary and global operational data are published separately.
+The plugin binary and global operational data are published separately.
 After installing the plugin, download
 `offlinetides-global-data-1.0.0-alpha1.tar.gz` from the
-[OfflineTides Alpha package repository](https://cloudsmith.io/~pob220/repos/offlinetides-alpha-oss/packages/),
+[OfflineTides data release](https://github.com/pob220/offlinetides_pi/releases/tag/v1.0.2.0-alpha3),
 verify its adjacent SHA-256 file, extract it, then use
 **Open .xtdt package...** in the forecast window. The public archive contains
 the self-contained `.xtdt`, manifest, checksums and field-use instructions;

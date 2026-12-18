@@ -40,7 +40,7 @@ public:
   int GetAPIVersionMinor() override { return 21; }
   int GetPlugInVersionMajor() override { return 1; }
   int GetPlugInVersionMinor() override { return 0; }
-  int GetPlugInVersionPatch() override { return 2; }
+  int GetPlugInVersionPatch() override { return 4; }
   wxBitmap* GetPlugInBitmap() override { return &icon_; }
   wxString GetCommonName() override { return "OfflineTides"; }
   wxString GetShortDescription() override;
@@ -90,7 +90,7 @@ private:
   wxWindow* parent_{};
   int tool_id_{-1};
   wxBitmap icon_;
-  XTidalDialog* dialog_{};
+  std::unique_ptr<XTidalDialog> dialog_;
   xtidal::PredictionService prediction_;
   std::chrono::sys_seconds prediction_time_;
   int height_reference_selection_{};

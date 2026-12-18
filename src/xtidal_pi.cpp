@@ -95,10 +95,8 @@ bool xtidal_pi::DeInit() {
   SaveSettings();
   if (tool_id_ >= 0) RemovePlugInTool(tool_id_);
   tool_id_ = -1;
-  if (dialog_) {
-    dialog_->Destroy();
-    dialog_ = nullptr;
-  }
+  // OpenCPN can unload the library before wx processes deferred deletion.
+  dialog_.reset();
   prediction_.Unload();
   native_tide_api_.reset();
   return true;
@@ -118,7 +116,7 @@ wxString xtidal_pi::GetLongDescription() {
 
 void xtidal_pi::OnToolbarToolCallback(int) {
   if (!dialog_) {
-    dialog_ = new XTidalDialog(parent_, *this);
+    dialog_ = std::make_unique<XTidalDialog>(parent_, *this);
     dialog_->SetDisplayTimeZone(wxString::FromUTF8(display_time_zone_));
     dialog_->SetPredictionTime(prediction_time_);
     dialog_->SetDisplayOptions(height_reference_selection_);
