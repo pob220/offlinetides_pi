@@ -1,0 +1,469 @@
+--- a/xtidal_dialog.cpp
++++ b/xtidal_dialog.cpp
+@@ -1,2 +1,4 @@
++#include "AndroidTabletControls.h"
++#include "wx_utf8_compat.h"
+ #include "xtidal_dialog.h"
+
+@@ -40,5 +42,5 @@
+                            bool include_seconds, bool iso_date) {
+   const auto display = xtidal::ConvertTimeForDisplay(time, time_zone);
+-  const auto abbreviation = wxString::FromUTF8(display.abbreviation);
++  const auto abbreviation = OfflineTidesFromUTF8(display.abbreviation);
+   if (iso_date) {
+     if (include_seconds)
+@@ -213,7 +215,7 @@
+               kCurveTop + height - 7);
+   dc.SetTextForeground(wxColour(40, 50, 60));
+-  dc.DrawText(wxString::FromUTF8(xtidal::IsChartDatum(curve_)
++  dc.DrawText(OfflineTidesFromUTF8(xtidal::IsChartDatum(curve_)
+                                      ? "Water height above Chart Datum"
+-                                     : "Water height — " + curve_.datum_name),
++                                     : "Water height - " + curve_.datum_name),
+               kCurveLeft, 7);
+   if (draw_native) {
+@@ -224,5 +226,5 @@
+     const auto fit_label = [&](wxString label) {
+       if (dc.GetTextExtent(label).x <= maximum_label_width) return label;
+-      const wxString ellipsis = wxString::FromUTF8("…");
++      const wxString ellipsis = OfflineTidesFromUTF8("...");
+       while (!label.empty() &&
+              dc.GetTextExtent(label + ellipsis).x > maximum_label_width)
+@@ -231,6 +233,6 @@
+     };
+     const wxString native_label = fit_label(
+-        wxString::Format("Native station: %s — %.1f km",
+-                         wxString::FromUTF8(native_comparison_->station.name),
++        wxString::Format("Native station: %s - %.1f km",
++                         OfflineTidesFromUTF8(native_comparison_->station.name),
+                          native_comparison_->distance_km));
+     const int text_height = dc.GetTextExtent("OfflineTides forecast").y;
+@@ -302,5 +304,5 @@
+                                                                : "m";
+     wxString readout = wxString::Format(
+-        "%s%s  —  %.2f %s", inspection_locked_ ? "Pinned: " : "",
++        "%s%s  -  %.2f %s", inspection_locked_ ? "Pinned: " : "",
+         FormatDisplayTime(inspected_sample_->time, display_time_zone_, false,
+                           true),
+@@ -337,5 +339,5 @@
+   const auto display =
+       xtidal::ConvertTimeForDisplay(first_time, display_time_zone_);
+-  const auto zone_label = wxString::FromUTF8(display.abbreviation);
++  const auto zone_label = OfflineTidesFromUTF8(display.abbreviation);
+   const auto zone_extent = dc.GetTextExtent(zone_label);
+   dc.DrawText(zone_label, kCurveLeft + width - zone_extent.x,
+@@ -409,5 +411,5 @@
+       new wxStaticBoxSizer(wxVERTICAL, content_, "Prediction time");
+   time_ = new wxStaticText(content_, wxID_ANY, "");
+-  time_box->Add(time_, 0, wxLEFT | wxRIGHT | wxTOP, 6);
++  time_box->Add(time_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+   auto* zone_row = new wxBoxSizer(wxHORIZONTAL);
+   zone_row->Add(new wxStaticText(content_, wxID_ANY, "Display time zone:"), 0,
+@@ -525,5 +527,34 @@
+   UpdateScrollableLayout();
+   auto* dialog_sizer = new wxBoxSizer(wxVERTICAL);
++  auto* heading = new wxBoxSizer(wxHORIZONTAL);
++  heading->Add(new wxStaticText(this, wxID_ANY, "Offline Tides"), 1,
++                wxALIGN_CENTER_VERTICAL | wxALL, 10);
++  auto* close = new wxButton(this, wxID_ANY, "Close");
++  close->SetMinSize(wxSize(110, 52));
++  heading->Add(close, 0, wxALL, 8);
++  close->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { Hide(); });
++  dialog_sizer->Add(heading, 0, wxEXPAND);
+   dialog_sizer->Add(content_, 1, wxEXPAND);
++  OT_EnableAndroidButton(close, &android_handlers_);
++  new OT_AndroidBackFilter(&android_handlers_, this, [this] { Hide(); });
++  OT_EnableAndroidScrolling(content_, &android_handlers_);
++  std::function<void(wxWindow*)> touchControls = [&](wxWindow* parent) {
++    for (auto* child : parent->GetChildren()) {
++      QWidget* widget = child->GetHandle();
++      if (auto* combo = qobject_cast<QComboBox*>(widget)) {
++        combo->setEditable(false);
++        combo->setItemDelegate(new OT_AndroidChoiceDelegate(&android_handlers_));
++        OT_EnableAndroidChoiceScrolling(combo, &android_handlers_);
++        child->SetMinSize(wxSize(-1, 48));
++      } else if (auto* button = qobject_cast<QAbstractButton*>(widget)) {
++        new OT_AndroidButtonDragFilter(button, &android_handlers_);
++        child->SetMinSize(wxSize(-1, 48));
++      } else if (wxDynamicCast(child, wxStaticText)) {
++        OT_EnableAndroidLabelScrolling(child, &android_handlers_);
++      }
++      touchControls(child);
++    }
++  };
++  touchControls(content_);
+   SetSizer(dialog_sizer);
+   const wxRect work_area = wxGetClientDisplayRect();
+@@ -534,4 +565,7 @@
+                  std::min(content_min.y, available_height)));
+   SetMinSize(wxSize(720, std::min(640, available_height)));
++  const auto canvas = GetOCPNCanvasWindow()->GetClientSize();
++  SetSize(wxSize(canvas.x - 24, canvas.y - 24));
++  CentreOnParent();
+   UpdateScrollableLayout();
+   content_->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
+@@ -581,14 +615,16 @@
+         "Tides for %04d-%02d-%02d (%s; prediction sampled in UTC)",
+         date.GetYear(), static_cast<int>(date.GetMonth()) + 1, date.GetDay(),
+-        wxString::FromUTF8(plugin_.DisplayTimeZone())));
++        OfflineTidesFromUTF8(plugin_.DisplayTimeZone())));
+     return;
+   }
+   time_->SetLabel(
+       FormatDisplayTime(utc, plugin_.DisplayTimeZone(), true, true) + " (" +
+-      wxString::FromUTF8(plugin_.DisplayTimeZone()) + ")");
++      OfflineTidesFromUTF8(plugin_.DisplayTimeZone()) + ")");
+ }
+
+ void XTidalDialog::SetDisplayTimeZone(const wxString& time_zone_id) {
+-  time_zone_->SetValue(time_zone_id);
++  const int index = time_zone_->FindString(time_zone_id);
++  if (index != wxNOT_FOUND) time_zone_->SetSelection(index);
++  else time_zone_->SetValue(time_zone_id);
+ }
+
+@@ -637,7 +673,7 @@
+   for (const auto& waypoint : plugin_.ListForecastWaypoints()) {
+     const wxString name = waypoint.name.empty()
+-                              ? wxString::FromUTF8("Unnamed waypoint")
++                              ? OfflineTidesFromUTF8("Unnamed waypoint")
+                               : waypoint.name;
+-    waypoint_->Append(wxString::Format("%s — %.5f°, %.5f°", name,
++    waypoint_->Append(wxString::Format("%s - %.5f deg, %.5f deg", name,
+                                        waypoint.latitude, waypoint.longitude));
+     waypoint_guids_.push_back(waypoint.guid);
+@@ -672,4 +708,9 @@
+ void XTidalDialog::UpdateScrollableLayout() {
+   if (!content_ || !root_sizer_) return;
++  const int label_width = std::max(300, content_->GetClientSize().x - 48);
++  if (package_status_) OT_WrapAndroidText(package_status_, package_status_->GetLabel(),
++                                           std::max(300, label_width - 200));
++  if (height_status_) OT_WrapAndroidText(height_status_, height_status_->GetLabel(), label_width);
++  if (native_comparison_) OT_WrapAndroidText(native_comparison_, native_comparison_->GetLabel(), label_width);
+   const wxSize minimum = root_sizer_->CalcMin();
+   const int width = std::max(content_->GetClientSize().x, minimum.x);
+@@ -694,16 +735,16 @@
+                        });
+   wxString status = wxString::Format(
+-      "Selected time: %s", wxString::FromUTF8(xtidal::FormatHeightForDisplay(
++      "Selected time: %s", OfflineTidesFromUTF8(xtidal::FormatHeightForDisplay(
+                                curve, nearest->height_m)));
+   if (curve.quality) {
+     status += wxString::Format(
+-        "\nLocal support: %s — harmonic uncertainty about ±%.2f m — "
++        "\nLocal support: %s - harmonic uncertainty about +/-%.2f m - "
+         "nearest observation %.0f km",
+-        wxString::FromUTF8(xtidal::HeightSupportDescription(*curve.quality)),
++        OfflineTidesFromUTF8(xtidal::HeightSupportDescription(*curve.quality)),
+         curve.quality->harmonic_sigma_m,
+         curve.quality->nearest_observation_distance_km);
+     if (curve.quality->observation_count)
+       status += wxString::Format(
+-          " — %u contributing observation%s", curve.quality->observation_count,
++          " - %u contributing observation%s", curve.quality->observation_count,
+           curve.quality->observation_count == 1 ? "" : "s");
+   } else {
+@@ -712,9 +753,9 @@
+   if (curve.vertical_datum) {
+     status += wxString::Format(
+-        "\nVertical reference: %s (%s) — offset +%.2f m from model MSL — "
+-        "uncertainty about ±%.2f m — nearest datum station %.0f km",
+-        wxString::FromUTF8(
++        "\nVertical reference: %s (%s) - offset +%.2f m from model MSL - "
++        "uncertainty about +/-%.2f m - nearest datum station %.0f km",
++        OfflineTidesFromUTF8(
+             xtidal::VerticalDatumSupportDescription(*curve.vertical_datum)),
+-        wxString::FromUTF8(
++        OfflineTidesFromUTF8(
+             xtidal::VerticalDatumRealizationDescription(*curve.vertical_datum)),
+         curve.vertical_datum->offset_m, curve.vertical_datum->uncertainty_m,
+@@ -723,5 +764,5 @@
+   if (!xtidal::IsChartDatum(curve))
+     status +=
+-        "\nNot Chart Datum — do not apply this absolute height directly to "
++        "\nNot Chart Datum - do not apply this absolute height directly to "
+         "charted depth or under-keel-clearance calculations.";
+   height_status_->SetLabel(status);
+@@ -731,8 +772,8 @@
+     if (!summary.empty()) summary += "\n";
+     summary += wxString::Format(
+-        "%s  %s  —  %s",
++        "%s  %s  -  %s",
+         event.type == xtidal::HeightEventType::kHighWater ? "HW" : "LW",
+         FormatDisplayTime(event.time, plugin_.DisplayTimeZone(), false, false),
+-        wxString::FromUTF8(
++        OfflineTidesFromUTF8(
+             xtidal::FormatHeightForDisplay(curve, event.height_m)));
+   }
+@@ -763,19 +804,19 @@
+     const xtidal::NativeTideComparison& comparison) {
+   wxString text = wxString::Format(
+-      "%s — %.1f km from the OfflineTides forecast point\n"
++      "%s - %.1f km from the OfflineTides forecast point\n"
+       "Native source: %s\nNative datum: %s%s\nOfflineTides datum: %s (%s)\n",
+-      wxString::FromUTF8(comparison.station.name), comparison.distance_km,
+-      wxString::FromUTF8(comparison.station.source_name),
+-      wxString::FromUTF8(comparison.station.datum_name),
++      OfflineTidesFromUTF8(comparison.station.name), comparison.distance_km,
++      OfflineTidesFromUTF8(comparison.station.source_name),
++      OfflineTidesFromUTF8(comparison.station.datum_name),
+       comparison.station.subordinate ? " (inherited from reference station)"
+                                      : "",
+-      wxString::FromUTF8(comparison.xtidal_datum_name),
+-      wxString::FromUTF8(comparison.xtidal_datum_id));
++      OfflineTidesFromUTF8(comparison.xtidal_datum_name),
++      OfflineTidesFromUTF8(comparison.xtidal_datum_id));
+   if (!comparison.station.source_description.empty())
+     text += "Native provenance: " +
+-            wxString::FromUTF8(comparison.station.source_description) + "\n";
++            OfflineTidesFromUTF8(comparison.station.source_description) + "\n";
+   if (!comparison.station.source_dataset_version.empty())
+     text += "Dataset version: " +
+-            wxString::FromUTF8(comparison.station.source_dataset_version) +
++            OfflineTidesFromUTF8(comparison.station.source_dataset_version) +
+             "\n";
+   if (comparison.station.datum_offset_m)
+@@ -783,10 +824,10 @@
+                              *comparison.station.datum_offset_m);
+   text += "Graph mode: " +
+-          wxString::FromUTF8(
++          OfflineTidesFromUTF8(
+               xtidal::NativeCurveModeDescription(comparison.curve_mode)) +
+           "\n";
+   if (comparison.mean_absolute_event_time_difference_minutes)
+     text += wxString::Format(
+-        "Matched HW/LW events: %zu — mean absolute time difference %.1f min\n",
++        "Matched HW/LW events: %zu - mean absolute time difference %.1f min\n",
+         comparison.matched_events,
+         *comparison.mean_absolute_event_time_difference_minutes);
+@@ -798,5 +839,5 @@
+   else
+     text += "Height difference " +
+-            wxString::FromUTF8(comparison.height_comparison_reason);
++            OfflineTidesFromUTF8(comparison.height_comparison_reason);
+   native_comparison_->SetLabel(text);
+   show_native_curve_->Enable(comparison.station.height_in_metres_available &&
+@@ -821,12 +862,10 @@
+
+ void XTidalDialog::OnOpen(wxCommandEvent&) {
+-  wxFileDialog picker(this, "Open authenticated OfflineTides package", "", "",
+-                      "OfflineTides packages (*.xtdt)|*.xtdt|All files|*.*",
+-                      wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+-  const auto previous = plugin_.LastPackagePath();
+-  if (!previous.empty()) picker.SetPath(previous);
+-  if (picker.ShowModal() != wxID_OK) return;
++  wxString path;
++  if (PlatformFileSelectorDialog(this, &path, "Open OfflineTides .xtdt",
++                                 "", "", "*.*") != wxID_OK || path.empty())
++    return;
+   wxString error;
+-  if (!plugin_.LoadPackage(picker.GetPath(), &error)) {
++  if (!plugin_.LoadPackage(path, &error)) {
+     wxMessageBox(error, "Could not open .xtdt package", wxOK | wxICON_ERROR,
+                  this);
+@@ -872,5 +911,5 @@
+   if (!plugin_.SetDisplayTimeZone(time_zone_->GetValue(), &error)) {
+     wxMessageBox(error, "Invalid display time zone", wxOK | wxICON_ERROR, this);
+-    time_zone_->SetValue(wxString::FromUTF8(plugin_.DisplayTimeZone()));
++    time_zone_->SetValue(OfflineTidesFromUTF8(plugin_.DisplayTimeZone()));
+   }
+ }
+--- a/xtidal_dialog.h
++++ b/xtidal_dialog.h
+@@ -5,4 +5,5 @@
+ #include <wx/wx.h>
+
++#include <QObject>
+ #include <optional>
+ #include <vector>
+@@ -87,4 +88,7 @@
+
+   xtidal_pi& plugin_;
++  // wxQt can defer native widget destruction until after plugin unload.
++  // Own all plugin-defined filters and delegates on the wx dialog instead.
++  QObject android_handlers_;
+   wxStaticText* package_status_{};
+   wxStaticText* time_{};
+--- a/xtidal_pi.cpp
++++ b/xtidal_pi.cpp
+@@ -1,2 +1,3 @@
++#include "wx_utf8_compat.h"
+ #include "xtidal_pi.h"
+
+@@ -78,5 +79,6 @@
+     }
+   }
+-  SetForecastLocationSource(static_cast<int>(location_source_));
++  // The Android host loads plugins before its waypoint manager exists.
++  // Resolve saved waypoint references only when the forecast is opened.
+   if (smoke_test && *smoke_test) {
+     wxTheApp->CallAfter([this] {
+@@ -96,5 +98,6 @@
+   if (tool_id_ >= 0) RemovePlugInTool(tool_id_);
+   tool_id_ = -1;
+-  // OpenCPN can unload the library before wx processes deferred deletion.
++  // Destroy() queues deletion. OpenCPN can unload the library as soon
++  // as DeInit returns, before Qt dispatches the next application event.
+   dialog_.reset();
+   prediction_.Unload();
+@@ -118,5 +121,5 @@
+   if (!dialog_) {
+     dialog_ = std::make_unique<XTidalDialog>(parent_, *this);
+-    dialog_->SetDisplayTimeZone(wxString::FromUTF8(display_time_zone_));
++    dialog_->SetDisplayTimeZone(OfflineTidesFromUTF8(display_time_zone_));
+     dialog_->SetPredictionTime(prediction_time_);
+     dialog_->SetDisplayOptions(height_reference_selection_);
+@@ -129,4 +132,5 @@
+                                 forecast_date_, manual_lat_, manual_lon_);
+     dialog_->RefreshWaypoints();
++    SetForecastLocationSource(static_cast<int>(location_source_));
+     UpdateDialogStatus();
+     dialog_->SetForecastPosition(forecast_position_label_);
+@@ -160,5 +164,5 @@
+     last_curve_.reset();
+     UpdateDialogStatus();
+-    if (error) *error = wxString::FromUTF8(exception.what());
++    if (error) *error = OfflineTidesFromUTF8(exception.what());
+     return false;
+   }
+@@ -203,5 +207,5 @@
+     return true;
+   } catch (const std::exception& exception) {
+-    if (error) *error = wxString::FromUTF8(exception.what());
++    if (error) *error = OfflineTidesFromUTF8(exception.what());
+     return false;
+   }
+@@ -241,5 +245,5 @@
+         dialog_->SetForecastPosition(forecast_position_label_);
+         dialog_->ClearHeightCurve(
+-            error.empty() ? wxString::FromUTF8(
++            error.empty() ? OfflineTidesFromUTF8(
+                                 "Select an OpenCPN waypoint or mark")
+                           : error);
+@@ -298,5 +302,5 @@
+   selected_waypoint_guid_ = guid;
+   wxString label = waypoint->m_MarkName.empty()
+-                       ? wxString::FromUTF8("Unnamed waypoint")
++                       ? OfflineTidesFromUTF8("Unnamed waypoint")
+                        : waypoint->m_MarkName;
+   ApplyForecastPosition(waypoint->m_lat, waypoint->m_lon, label, true);
+@@ -315,5 +319,5 @@
+     return true;
+   } catch (const std::exception& exception) {
+-    if (error) *error = wxString::FromUTF8(exception.what());
++    if (error) *error = OfflineTidesFromUTF8(exception.what());
+     return false;
+   }
+@@ -336,5 +340,5 @@
+     return true;
+   } catch (const std::exception& exception) {
+-    if (error) *error = wxString::FromUTF8(exception.what());
++    if (error) *error = OfflineTidesFromUTF8(exception.what());
+     return false;
+   }
+@@ -359,5 +363,5 @@
+     return true;
+   } catch (const std::exception& exception) {
+-    if (error) *error = wxString::FromUTF8(exception.what());
++    if (error) *error = OfflineTidesFromUTF8(exception.what());
+     return false;
+   }
+@@ -369,5 +373,5 @@
+   forecast_lon_ = longitude;
+   forecast_position_label_ =
+-      wxString::Format("%s — %.5f°, %.5f°", label, latitude, longitude);
++      wxString::Format("%s - %.5f deg, %.5f deg", label, latitude, longitude);
+   if (dialog_) dialog_->SetForecastPosition(forecast_position_label_);
+   UpdateHeightCurve(force);
+@@ -419,5 +423,5 @@
+   } catch (const std::exception& exception) {
+     last_curve_.reset();
+-    dialog_->ClearHeightCurve(wxString::FromUTF8(exception.what()));
++    dialog_->ClearHeightCurve(OfflineTidesFromUTF8(exception.what()));
+     dialog_->ClearNativeComparison("Native comparison unavailable");
+   }
+@@ -526,7 +530,7 @@
+       "matched_events=%zu "
+       "comparison_mode=%s height_difference_suppressed=%d",
+-      wxString::FromUTF8(comparison.station.name), comparison.distance_km,
++      OfflineTidesFromUTF8(comparison.station.name), comparison.distance_km,
+       comparison.matched_events,
+-      wxString::FromUTF8(
++      OfflineTidesFromUTF8(
+           xtidal::NativeCurveModeDescription(comparison.curve_mode)),
+       !comparison.height_difference_comparable);
+@@ -698,5 +702,5 @@
+                 static_cast<long>(height_reference_selection_));
+   config->Write("show_native_curve_v1", show_native_curve_);
+-  config->Write("display_time_zone", wxString::FromUTF8(display_time_zone_));
++  config->Write("display_time_zone", OfflineTidesFromUTF8(display_time_zone_));
+   config->Write("location_source", static_cast<long>(location_source_));
+   config->Write("forecast_period", static_cast<long>(forecast_period_));
+@@ -720,16 +724,16 @@
+   }
+   const auto& info = prediction_.package();
+-  const wxString package_id = wxString::FromUTF8(info.package_id);
++  const wxString package_id = OfflineTidesFromUTF8(info.package_id);
+   dialog_->SetPackageStatus(
+       wxString::Format(
+-          "Authenticated XTD v%u — %s%s%s%s", info.format_version, package_id,
+-          info.height_available ? " — water-level heights available"
+-                                : " — no water-level heights",
++          "Authenticated XTD v%u - %s%s%s%s", info.format_version, package_id,
++          info.height_available ? " - water-level heights available"
++                                : " - no water-level heights",
+           info.height_available ? info.height_quality_available
+-                                      ? " — local quality available"
+-                                      : " — quality unavailable"
++                                      ? " - local quality available"
++                                      : " - quality unavailable"
+                                 : "",
+-          info.vertical_datum_available ? " — Chart Datum transform available"
+-                                        : " — no Chart Datum transform"),
++          info.vertical_datum_available ? " - Chart Datum transform available"
++                                        : " - no Chart Datum transform"),
+       true, info.vertical_datum_available);
+ }
+--- a/time_zone_support.cpp
++++ b/time_zone_support.cpp
+@@ -5,4 +5,11 @@
+ #include <cstdlib>
+ #include <filesystem>
++#ifdef __ANDROID__
++#include <sys/system_properties.h>
++#ifdef OFFLINETIDES_ANDROID_PLUGIN
++#include "ocpn_plugin.h"
++#include <wx/log.h>
++#endif
++#endif
+ #include <fstream>
+ #include <limits>
+@@ -163,4 +170,17 @@
+   static const std::vector<std::filesystem::path> roots = [] {
+     std::vector<std::filesystem::path> result;
++#ifdef OFFLINETIDES_ANDROID_PLUGIN
++    // Ask the running host for its plugin directory. Package names and
++    // storage volumes differ between stock and developer installations.
++    const wxString plugin = GetPluginDataDir("offlinetides_pi");
++    if (!plugin.empty()) {
++      const auto zones = std::filesystem::path(plugin.ToStdString()) /
++                         "data" / "zoneinfo";
++      result.push_back(zones);
++      std::error_code ec;
++      wxLogMessage("offlinetides_pi: bundled zoneinfo available=%d",
++                   int(std::filesystem::is_regular_file(zones / "Europe/London", ec)));
++    }
++#endif
+     if (const char* configured = std::getenv("OCPN_TIMEZONE_DIR"))
+       if (*configured) result.emplace_back(configured);
+@@ -247,4 +267,10 @@
+
+ std::string SystemZone() {
++#ifdef __ANDROID__
++  char android_zone[PROP_VALUE_MAX]{};
++  if (__system_property_get("persist.sys.timezone", android_zone) > 0 &&
++      LoadTzif(android_zone))
++    return android_zone;
++#endif
+ #if OFFLINETIDES_HAS_CHRONO_TZDB
+   try {
